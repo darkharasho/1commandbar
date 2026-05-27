@@ -10,3 +10,4 @@ build
 src-tauri/target/
 src-tauri/gen/
 .vite/
+graphify-out/
