@@ -10,6 +10,10 @@ import ItemDetailView from "./components/ItemDetailView";
 import { api } from "./hooks/useTauri";
 import type { AppConfig, SearchResult } from "./types";
 
+// How long after hiding for the 1Password approval dialog we will still
+// re-show the bar automatically once auth succeeds.
+const AUTH_RESHOW_WINDOW_MS = 120_000;
+
 type View =
   | { kind: "search" }
   | { kind: "list" }
@@ -94,12 +98,19 @@ export default function App() {
   // Cooldown prevents re-triggering when opError briefly clears (poll succeeds)
   // then re-appears on the next window-show, which would open 1Password again.
   const lastAutoSigninMsRef = useRef(0);
+  // When set, we hid ourselves for the auth dialog and owe the user a re-show
+  // once auth clears. Holds the millisecond timestamp of that hide.
+  const hiddenForAuthMsRef = useRef(0);
   useEffect(() => {
     if (opError) {
       const now = Date.now();
       if (now - lastAutoSigninMsRef.current > 30_000) {
+        console.log("[1cb] auto-signin triggered, hiding bar and opening onepassword://");
         lastAutoSigninMsRef.current = now;
-        console.log("[1cb] auto-signin triggered, opening onepassword://");
+        // Hide before opening 1Password. The bar is alwaysOnTop, so the
+        // approval dialog would otherwise appear behind it and be unreachable.
+        hiddenForAuthMsRef.current = now;
+        api.hideWindow().catch(() => {});
         api.openUrl("onepassword://").catch(() => {});
       } else {
         console.log("[1cb] auto-signin suppressed (cooldown), last was", Math.round((now - lastAutoSigninMsRef.current) / 1000), "s ago");
@@ -112,7 +123,19 @@ export default function App() {
     if (!opError) return;
     const id = setInterval(() => {
       api.refreshCache()
-        .then(() => setOpError(null))
+        .then(() => {
+          setOpError(null);
+          // Auth succeeded shortly after we stepped aside for the approval
+          // dialog: come back on our own so the user resumes typing without a
+          // second hotkey press. Bounded so a much-later unlock (done for some
+          // unrelated reason) never pops the bar up unprompted.
+          const hiddenAt = hiddenForAuthMsRef.current;
+          hiddenForAuthMsRef.current = 0;
+          if (hiddenAt && Date.now() - hiddenAt < AUTH_RESHOW_WINDOW_MS) {
+            console.log("[1cb] auth cleared, re-showing bar");
+            api.showWindow().catch(() => {});
+          }
+        })
         .catch(() => {});
     }, 5000);
     return () => clearInterval(id);
@@ -264,7 +287,12 @@ const targetItem = useMemo<{ id: string; url: string | null } | null>(() => {
         ) : (
           <>
             <div className={`shrink-0${view.kind === "detail" ? " hidden" : ""}`}>
-              <SearchBar ref={searchBarRef} onQueryChange={setQuery} onOpenSettings={() => setSettingsOpen(true)} />
+              <SearchBar
+                ref={searchBarRef}
+                onQueryChange={setQuery}
+                onOpenSettings={() => setSettingsOpen(true)}
+                captureTyping={view.kind !== "detail" && !menuOpen}
+              />
             </div>
             {view.kind === "detail" ? (
               <div className="flex-1 min-h-0 overflow-hidden">

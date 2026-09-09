@@ -20,6 +20,15 @@ pub static GOT_FOCUS_AFTER_SHOW: AtomicBool = AtomicBool::new(false);
 /// call hide() on an already-hidden window and requiring a second hotkey press.
 pub static IS_SHOWN: AtomicBool = AtomicBool::new(false);
 
+/// Delays between successive focus attempts after show(), in milliseconds.
+/// KDE's focus stealing prevention and a compositor that has just handed focus
+/// to another app (1Password's auth dialog) routinely ignore the first request,
+/// so we keep asking rather than giving up after one retry.
+const FOCUS_RETRY_MS: [u64; 5] = [50, 100, 250, 500, 900];
+
+/// Total time the ladder spans, used to size the stale-focus-loss window.
+const FOCUS_LADDER_TOTAL_MS: u64 = 1805;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -28,13 +37,15 @@ fn now_ms() -> u64 {
 }
 
 /// Returns true if the Focused(false) should be suppressed:
-/// - not yet received Focused(true) and within 1000 ms of show: stale compositor
-///   cleanup event arriving before (or instead of) the focus grant, OR
+/// - not yet received Focused(true) and within FOCUS_LADDER_TOTAL_MS of show: stale
+///   compositor cleanup event arriving before (or instead of) the focus grant. A
+///   window that never held focus cannot have lost it to a click outside, so
+///   suppressing for the whole ladder is safe, OR
 /// - received Focused(true) within 200 ms: rapid true→false flicker (e.g. auth dialog).
 pub fn is_stale_focus_loss() -> bool {
     let now = now_ms();
     let pre_focus_stale =
-        now.saturating_sub(LAST_SHOW_MS.load(Ordering::SeqCst)) < 1000
+        now.saturating_sub(LAST_SHOW_MS.load(Ordering::SeqCst)) < FOCUS_LADDER_TOTAL_MS
         && !GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst);
     let focus_flicker =
         now.saturating_sub(LAST_FOCUS_TRUE_MS.load(Ordering::SeqCst)) < 200;
@@ -236,46 +247,59 @@ pub fn register(app: &AppHandle, accelerator: &str) -> Result<(), String> {
 
 pub fn toggle_window(app: &AppHandle) {
     tracing::info!("toggle_window called IS_SHOWN={}", IS_SHOWN.load(Ordering::SeqCst));
-    if let Some(w) = app.get_webview_window("bar") {
-        if IS_SHOWN.load(Ordering::SeqCst) {
+    if IS_SHOWN.load(Ordering::SeqCst) {
+        if let Some(w) = app.get_webview_window("bar") {
             tracing::info!("toggle_window: hiding");
             IS_SHOWN.store(false, Ordering::SeqCst);
             let _ = w.hide();
-        } else {
-            tracing::info!("toggle_window: showing");
-            IS_SHOWN.store(true, Ordering::SeqCst);
-            GOT_FOCUS_AFTER_SHOW.store(false, Ordering::SeqCst);
-            LAST_SHOW_MS.store(now_ms(), Ordering::SeqCst);
-            let _ = w.show();
-            let _ = w.set_focus();
-            let _ = app.emit("window-shown", ());
+        }
+    } else {
+        show_window(app);
+    }
+}
 
-            let w2 = w.clone();
-            tauri::async_runtime::spawn(async move {
-                // At 50 ms the window is usually mapped; retry GTK set_focus.
-                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                if GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) { return; }
-                let _ = w2.set_focus();
+/// Show the bar and pursue keyboard focus until the compositor grants it.
+/// Idempotent: showing an already-shown window just re-runs the focus ladder.
+pub fn show_window(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("bar") else { return };
+    tracing::info!("show_window: showing");
+    IS_SHOWN.store(true, Ordering::SeqCst);
+    GOT_FOCUS_AFTER_SHOW.store(false, Ordering::SeqCst);
+    LAST_SHOW_MS.store(now_ms(), Ordering::SeqCst);
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit("window-shown", ());
 
-                // At 100 ms try _NET_ACTIVE_WINDOW source=2. The window needs
-                // to be in _NET_CLIENT_LIST first (happens after map), which is
-                // why this can't be done synchronously in toggle_window.
-                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                if GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) { return; }
+    let w2 = w.clone();
+    tauri::async_runtime::spawn(async move {
+        for (attempt, delay) in FOCUS_RETRY_MS.iter().enumerate() {
+            tokio::time::sleep(tokio::time::Duration::from_millis(*delay)).await;
+            // Abandon the ladder if the window was hidden again, or if a real
+            // Focused(true) already arrived.
+            if !IS_SHOWN.load(Ordering::SeqCst) { return; }
+            if GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) { return; }
+
+            let _ = w2.set_focus();
+
+            // _NET_ACTIVE_WINDOW source=2 requires the window to be in
+            // _NET_CLIENT_LIST, which only happens once it is mapped — so the
+            // first attempt is GTK set_focus() alone.
+            if attempt > 0 {
                 #[cfg(target_os = "linux")]
                 if !is_pure_wayland() {
                     request_x11_focus();
                 }
-
-                // At 200 ms emit fallback if Focused(true) never arrived.
-                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-                if IS_SHOWN.load(Ordering::SeqCst) && !GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) {
-                    tracing::info!("toggle_window: Focused(true) never received, emitting window-focused as fallback");
-                    GOT_FOCUS_AFTER_SHOW.store(true, Ordering::SeqCst);
-                    LAST_FOCUS_TRUE_MS.store(now_ms(), Ordering::SeqCst);
-                    let _ = w2.emit("window-focused", ());
-                }
-            });
+            }
         }
-    }
+
+        // The ladder is exhausted and Focused(true) never came. Tell the
+        // frontend anyway so it can render as focused; the type-to-focus
+        // handler recovers the keystrokes if the caret really is elsewhere.
+        if IS_SHOWN.load(Ordering::SeqCst) && !GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) {
+            tracing::info!("show_window: Focused(true) never received, emitting window-focused as fallback");
+            GOT_FOCUS_AFTER_SHOW.store(true, Ordering::SeqCst);
+            LAST_FOCUS_TRUE_MS.store(now_ms(), Ordering::SeqCst);
+            let _ = w2.emit("window-focused", ());
+        }
+    });
 }

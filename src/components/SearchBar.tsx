@@ -6,6 +6,8 @@ import { useDebounce } from "../hooks/useDebounce";
 interface Props {
   onQueryChange: (q: string) => void;
   onOpenSettings: () => void;
+  /** When false, type-to-focus is disabled (e.g. the detail view owns the keyboard). */
+  captureTyping?: boolean;
 }
 
 export interface SearchBarHandle {
@@ -13,7 +15,7 @@ export interface SearchBarHandle {
 }
 
 const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
-  { onQueryChange, onOpenSettings },
+  { onQueryChange, onOpenSettings, captureTyping = true },
   ref,
 ) {
   const [value, setValue] = useState("");
@@ -50,6 +52,39 @@ const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
     onShown();
     const unlisten = listen("window-shown", onShown).catch(() => () => {});
     return () => { unlisten.then((f) => f()); };
+  }, []);
+
+  // Type-to-focus recovery. The compositor can hand the window back without
+  // DOM focus landing on the input (most often after 1Password's auth dialog
+  // has taken and released focus), leaving the user typing into nothing.
+  // Any printable key routes itself to the input rather than being dropped.
+  // The character is applied manually: focusing mid-keydown does not reliably
+  // deliver the in-flight keystroke to the newly focused element.
+  useEffect(() => {
+    if (!captureTyping) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const input = inputRef.current;
+      if (!input || document.activeElement === input) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      const printable = e.key.length === 1;
+      if (!printable && e.key !== "Backspace") return;
+      e.preventDefault();
+      input.focus();
+      setValue((v) => (e.key === "Backspace" ? v.slice(0, -1) : v + e.key));
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [captureTyping]);
+
+  // The window can regain OS focus without a Tauri Focused(true) event (e.g.
+  // the user clicks the bar after dismissing another window). Re-assert the
+  // input focus so the caret is always where typing goes.
+  useEffect(() => {
+    const onWindowFocus = () => { inputRef.current?.focus(); };
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
   }, []);
 
   return (

@@ -109,6 +109,14 @@ pub async fn hide_window(window: tauri::Window) -> AppResult<()> {
 }
 
 
+/// Show the bar and chase keyboard focus. Used by the frontend to bring the
+/// window back after it hid itself for the 1Password approval dialog.
+#[tauri::command]
+pub async fn show_window(app: tauri::AppHandle) -> AppResult<()> {
+    crate::hotkey::show_window(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn get_item_detail(
     item_id: String,

@@ -11,6 +11,7 @@ export const api = {
     invoke<void>("open_in_1password", { itemId }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   hideWindow: () => invoke<void>("hide_window"),
+  showWindow: () => invoke<void>("show_window"),
   getItemDetail: (itemId: string) =>
     invoke<ItemDetail>("get_item_detail", { itemId }),
   resizeWindow: (height: number) =>

@@ -100,7 +100,7 @@ pub fn run() {
                 .tooltip("1commandbar")
                 .menu(&tray_menu)
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
-                    "show" => hotkey::toggle_window(app_handle),
+                    "show" => hotkey::show_window(app_handle),
                     "quit" => app_handle.exit(0),
                     _ => {}
                 })
@@ -138,6 +138,7 @@ pub fn run() {
             commands::open_in_1password,
             commands::open_url,
             commands::hide_window,
+            commands::show_window,
             commands::get_item_detail,
             commands::resize_window,
             commands::get_config,
@@ -176,7 +177,8 @@ async fn run_ipc_listener(app: AppHandle) {
     };
     loop {
         match listener.accept_command().await {
-            Ok(Command::Toggle) | Ok(Command::Show) => hotkey::toggle_window(&app),
+            Ok(Command::Toggle) => hotkey::toggle_window(&app),
+            Ok(Command::Show) => hotkey::show_window(&app),
             Ok(Command::Hide) => {
                 if let Some(w) = app.get_webview_window("bar") {
                     let _ = w.hide();
