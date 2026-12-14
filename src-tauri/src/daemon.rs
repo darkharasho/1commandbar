@@ -154,10 +154,9 @@ pub fn run() {
 }
 
 /// Called when an `op` call starts or stops waiting on 1Password's approval
-/// dialog. While waiting, the bar drops always-on-top so the dialog is
-/// reachable, and the UI shows a waiting message. The dialog takes focus,
-/// which hides the bar; if it was open when the wait began, bring it back
-/// once the call finishes.
+/// dialog. While waiting, the bar hides: KWin's focus-stealing prevention
+/// otherwise opens the dialog behind the focused bar. If the bar was open
+/// when the wait began, bring it back once the call finishes.
 fn approval_hook(app: AppHandle) -> crate::op_shell::WaitingHook {
     use std::sync::atomic::{AtomicBool, Ordering};
     let was_shown = Arc::new(AtomicBool::new(false));
@@ -172,6 +171,12 @@ fn approval_hook(app: AppHandle) -> crate::op_shell::WaitingHook {
             let shown = hotkey::IS_SHOWN.load(Ordering::SeqCst);
             if waiting {
                 was_shown.store(shown, Ordering::SeqCst);
+                if shown {
+                    hotkey::IS_SHOWN.store(false, Ordering::SeqCst);
+                    if let Some(w) = handle.get_webview_window("bar") {
+                        let _ = w.hide();
+                    }
+                }
             } else if was_shown.swap(false, Ordering::SeqCst) && !shown {
                 hotkey::show_window(&handle);
             }
