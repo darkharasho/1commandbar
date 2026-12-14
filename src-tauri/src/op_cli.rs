@@ -11,56 +11,7 @@ pub trait OpRunner: Send + Sync {
     async fn run(&self, args: &[&str]) -> AppResult<String>;
 }
 
-pub struct SystemOpRunner;
-
-
-#[async_trait]
-impl OpRunner for SystemOpRunner {
-    async fn run(&self, args: &[&str]) -> AppResult<String> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let base_path = std::env::var("PATH").unwrap_or_default();
-        // /run/host/usr/bin covers rpm-ostree layered packages on Bazzite/Fedora Atomic
-        let augmented = format!(
-            "{home}/.local/bin:/usr/local/bin:/usr/bin:/bin:/run/host/usr/bin:/opt/1Password:{base_path}"
-        );
-
-        let mut cmd = tokio::process::Command::new("op");
-        // Start from a clean env instead of inheriting the AppImage-polluted
-        // parent env and trying to strip individual bad vars. Pass only what
-        // op actually needs to locate its socket and authenticate.
-        cmd.env_clear();
-        cmd.env("HOME", &home);
-        cmd.env("PATH", augmented);
-        // XDG_RUNTIME_DIR is where the 1Password daemon socket lives.
-        // DBUS_SESSION_BUS_ADDRESS is needed for D-Bus on some setups.
-        for var in &["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-                     "USER", "LOGNAME", "LANG", "LC_ALL",
-                     "DISPLAY", "WAYLAND_DISPLAY",
-                     "OP_SERVICE_ACCOUNT_TOKEN"] {
-            if let Ok(val) = std::env::var(var) {
-                cmd.env(var, val);
-            }
-        }
-        cmd.args(args);
-
-        let output = cmd.output().await.map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                AppError::OpNotFound
-            } else {
-                AppError::Io(e)
-            }
-        })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-            if stderr.contains("not currently signed in") || stderr.contains("session expired") {
-                return Err(AppError::OpNotSignedIn);
-            }
-            return Err(AppError::OpFailed(clean_op_stderr(stderr.trim())));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
-    }
-}
+pub use crate::op_shell::SystemOpRunner;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -189,7 +140,7 @@ pub struct Field {
 }
 
 /// Strip the `[ERROR] YYYY/MM/DD HH:MM:SS ` prefix that `op` prepends to stderr.
-fn clean_op_stderr(msg: &str) -> String {
+pub(crate) fn clean_op_stderr(msg: &str) -> String {
     // Format: "[ERROR] 2026/04/23 22:15:41 actual message"
     msg.find("] ")
         .and_then(|i| {

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { SearchResult } from "../types";
 import ItemRow from "./ItemRow";
-import { api } from "../hooks/useTauri";
 
 interface Props {
   items: SearchResult[];
@@ -9,10 +8,12 @@ interface Props {
   onSelectedChange: (idx: number) => void;
   onItemClick?: (id: string) => void;
   opError?: string | null;
+  opWaiting?: boolean;
+  onRetry?: () => void;
   query?: string;
 }
 
-export default function ResultsList({ items, selectedIndex, onSelectedChange, onItemClick, opError, query }: Props) {
+export default function ResultsList({ items, selectedIndex, onSelectedChange, onItemClick, opError, opWaiting, onRetry, query }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLDivElement>(null);
 
@@ -35,19 +36,30 @@ export default function ResultsList({ items, selectedIndex, onSelectedChange, on
     return () => window.removeEventListener("keydown", handler);
   }, [items, selectedIndex, onSelectedChange]);
 
+  if (opWaiting) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full px-6 py-8 gap-2 text-center">
+        <span className="text-xs text-ink-secondary">Waiting for 1Password approval…</span>
+        <span className="text-xs text-ink-tertiary">Approve the request in the 1Password window.</span>
+      </div>
+    );
+  }
+
   if (opError) {
     return (
       <div className="flex flex-col items-center justify-center h-full px-6 py-8 gap-2 text-center">
         <span className="text-xs text-red-400 leading-snug">{opError}</span>
-        <span className="text-xs text-ink-tertiary">Make sure 1Password is open and CLI integration is enabled under Settings → Developer. Retrying automatically…</span>
-        <button
-          type="button"
-          className="mt-1 text-xs text-accent underline hover:opacity-80 transition-opacity"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => api.openUrl("onepassword://").catch(() => {})}
-        >
-          Open 1Password
-        </button>
+        <span className="text-xs text-ink-tertiary">Make sure 1Password is unlocked and CLI integration is enabled under Settings → Developer.</span>
+        {onRetry && (
+          <button
+            type="button"
+            className="mt-1 text-xs text-accent underline hover:opacity-80 transition-opacity"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onRetry}
+          >
+            Try again
+          </button>
+        )}
       </div>
     );
   }

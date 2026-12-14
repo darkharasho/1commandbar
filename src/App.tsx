@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import SearchBar, { type SearchBarHandle } from "./components/SearchBar";
 import ResultsList from "./components/ResultsList";
@@ -10,9 +10,8 @@ import ItemDetailView from "./components/ItemDetailView";
 import { api } from "./hooks/useTauri";
 import type { AppConfig, SearchResult } from "./types";
 
-// How long after hiding for the 1Password approval dialog we will still
-// re-show the bar automatically once auth succeeds.
-const AUTH_RESHOW_WINDOW_MS = 120_000;
+const COLLAPSED_HEIGHT = 58;
+const EXPANDED_HEIGHT = 360;
 
 type View =
   | { kind: "search" }
@@ -27,6 +26,10 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string } | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
+  // True while an op call is blocked on 1Password's approval dialog.
+  const [opWaiting, setOpWaiting] = useState(false);
+  // Bumped when the vault reloads in the background, to re-run the search.
+  const [vaultVersion, setVaultVersion] = useState(0);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -58,13 +61,19 @@ export default function App() {
       setMenuOpen(false);
       setToast(null);
       searchBarRef.current?.focus();
-      // Pre-warm the vault so first search is instant and auth errors surface immediately.
-      // Do NOT clear opError here — let refreshCache clear it on success only.
-      api.refreshCache()
-        .then(() => { console.log("[1cb] refreshCache ok"); setOpError(null); })
-        .catch((e) => { console.log("[1cb] refreshCache err:", String(e)); setOpError(String(e)); });
+      // No op call here: every op call can raise a 1Password approval
+      // prompt, so we only talk to op when a search needs data.
     });
     return () => { unlisten.then((f) => f()); };
+  }, []);
+
+  useEffect(() => {
+    const unWaiting = listen<boolean>("op-waiting", (e) => setOpWaiting(e.payload));
+    const unRefreshed = listen("vault-refreshed", () => setVaultVersion((v) => v + 1));
+    return () => {
+      unWaiting.then((f) => f());
+      unRefreshed.then((f) => f());
+    };
   }, []);
 
 
@@ -76,10 +85,26 @@ export default function App() {
     }
     let cancelled = false;
     api.search(query)
-      .then((r) => { if (!cancelled) { setItems(r); setSelected(0); setOpError(null); } })
-      .catch((e) => { if (!cancelled) { const msg = String(e); setOpError(msg); setToast({ msg }); } });
+      .then((r) => {
+        if (cancelled) return;
+        // A background refresh re-runs the search; keep the selection then.
+        setItems(r);
+        setSelected((s) => (s < r.length ? s : 0));
+        setOpError(null);
+      })
+      .catch((e) => { if (!cancelled) setOpError(String(e)); });
     return () => { cancelled = true; };
-  }, [query]);
+  }, [query, vaultVersion]);
+
+  // Reset the selection when the query changes (not on background refreshes).
+  useEffect(() => { setSelected(0); }, [query]);
+
+  const retryOp = useCallback(() => {
+    setOpError(null);
+    api.refreshCache()
+      .then(() => setVaultVersion((v) => v + 1))
+      .catch((e) => setOpError(String(e)));
+  }, []);
 
   // Auto-transition between search and list based on items, but never leave detail.
   useEffect(() => {
@@ -91,61 +116,18 @@ export default function App() {
     });
   }, [items.length, query]);
 
-  // On first op error, bring 1Password to the foreground so the user can
-  // unlock it. `op signin` via socket is unreliable when 1Password is locked
-  // (connection reset), but opening the URL scheme always works — the OS
-  // hands off to 1Password which shows its unlock UI.
-  // Cooldown prevents re-triggering when opError briefly clears (poll succeeds)
-  // then re-appears on the next window-show, which would open 1Password again.
-  const lastAutoSigninMsRef = useRef(0);
-  // When set, we hid ourselves for the auth dialog and owe the user a re-show
-  // once auth clears. Holds the millisecond timestamp of that hide.
-  const hiddenForAuthMsRef = useRef(0);
-  useEffect(() => {
-    if (opError) {
-      const now = Date.now();
-      if (now - lastAutoSigninMsRef.current > 30_000) {
-        console.log("[1cb] auto-signin triggered, hiding bar and opening onepassword://");
-        lastAutoSigninMsRef.current = now;
-        // Hide before opening 1Password. The bar is alwaysOnTop, so the
-        // approval dialog would otherwise appear behind it and be unreachable.
-        hiddenForAuthMsRef.current = now;
-        api.hideWindow().catch(() => {});
-        api.openUrl("onepassword://").catch(() => {});
-      } else {
-        console.log("[1cb] auto-signin suppressed (cooldown), last was", Math.round((now - lastAutoSigninMsRef.current) / 1000), "s ago");
-      }
-    }
-  }, [opError]);
+  // The window is opaque and resized to fit the card (58px collapsed, 360px
+  // open), without animation. WebKitGTK doesn't repaint transparent X11
+  // windows reliably: a card shrinking inside a fixed transparent window
+  // left ghost borders, and after a show or resize the bar could be blank
+  // apart from the caret.
+  const isCollapsed = !settingsOpen && view.kind !== "detail" && items.length === 0 && query === "" && !opError && !opWaiting;
 
-  // Auto-reauth: poll until the op error clears (user unlocks 1Password / enables CLI integration).
-  useEffect(() => {
-    if (!opError) return;
-    const id = setInterval(() => {
-      api.refreshCache()
-        .then(() => {
-          setOpError(null);
-          // Auth succeeded shortly after we stepped aside for the approval
-          // dialog: come back on our own so the user resumes typing without a
-          // second hotkey press. Bounded so a much-later unlock (done for some
-          // unrelated reason) never pops the bar up unprompted.
-          const hiddenAt = hiddenForAuthMsRef.current;
-          hiddenForAuthMsRef.current = 0;
-          if (hiddenAt && Date.now() - hiddenAt < AUTH_RESHOW_WINDOW_MS) {
-            console.log("[1cb] auth cleared, re-showing bar");
-            api.showWindow().catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }, 5000);
-    return () => clearInterval(id);
-  }, [opError]);
+  useLayoutEffect(() => {
+    api.resizeWindow(isCollapsed ? COLLAPSED_HEIGHT : EXPANDED_HEIGHT).catch(() => {});
+  }, [isCollapsed]);
 
-  // Window stays at 360px (avoids WM stair-step); the card itself shrinks
-  // to just the search input when empty, leaving the rest transparent.
-  const isCollapsed = !settingsOpen && view.kind !== "detail" && items.length === 0 && query === "" && !opError;
-
-const targetItem = useMemo<{ id: string; url: string | null } | null>(() => {
+  const targetItem = useMemo<{ id: string; url: string | null } | null>(() => {
     if (view.kind === "detail") {
       const found = items.find((i) => i.id === view.id);
       return { id: view.id, url: found?.url ?? null };
@@ -271,13 +253,10 @@ const targetItem = useMemo<{ id: string; url: string | null } | null>(() => {
   return (
     <div
       className="relative h-screen w-screen overflow-hidden flex flex-col"
-      style={{ backgroundColor: "transparent" }}
     >
       <div
         className={
-          "mx-auto w-full bg-bar-bg rounded-xl border border-bar-border overflow-hidden flex flex-col " +
-          "transition-[height] duration-200 ease-in-out " +
-          (isCollapsed ? "h-[58px]" : "h-[360px]")
+          "mx-auto w-full h-full bg-bar-bg border border-bar-border overflow-hidden flex flex-col"
         }
       >
         {settingsOpen ? (
@@ -308,13 +287,15 @@ const targetItem = useMemo<{ id: string; url: string | null } | null>(() => {
               </div>
             ) : (
               <div className="flex-1 min-h-0 overflow-hidden relative">
-                {(view.kind === "list" || opError) && (
+                {(view.kind === "list" || opError || opWaiting) && (
                   <ResultsList
                     items={items}
                     selectedIndex={selected}
                     onSelectedChange={setSelected}
                     onItemClick={enterDetail}
                     opError={opError}
+                    opWaiting={opWaiting}
+                    onRetry={retryOp}
                     query={query}
                   />
                 )}

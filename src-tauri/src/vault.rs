@@ -50,6 +50,10 @@ impl Vault {
         }
     }
 
+    pub fn is_loaded(&self) -> bool {
+        self.inner.read().unwrap().is_some()
+    }
+
     pub fn len(&self) -> usize {
         self.inner
             .read()

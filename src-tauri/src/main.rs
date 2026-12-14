@@ -8,6 +8,7 @@ mod error;
 mod hotkey;
 mod ipc;
 mod op_cli;
+mod op_shell;
 mod portal_hotkey;
 mod vault;
 

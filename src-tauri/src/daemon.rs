@@ -40,7 +40,7 @@ pub fn run() {
             let config = Config::load_from(&config_path).unwrap_or_default();
             let hotkey_str = config.hotkey.clone();
 
-            let runner = Arc::new(SystemOpRunner);
+            let runner = Arc::new(SystemOpRunner::new(Some(approval_hook(app.handle().clone()))));
             let vault = Vault::new();
             let clipboard = Arc::new(ClipboardManager::new(Arc::new(SystemClipboard)));
             let state = commands::AppState {
@@ -151,6 +151,32 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Called when an `op` call starts or stops waiting on 1Password's approval
+/// dialog. While waiting, the bar drops always-on-top so the dialog is
+/// reachable, and the UI shows a waiting message. The dialog takes focus,
+/// which hides the bar; if it was open when the wait began, bring it back
+/// once the call finishes.
+fn approval_hook(app: AppHandle) -> crate::op_shell::WaitingHook {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let was_shown = Arc::new(AtomicBool::new(false));
+    Box::new(move |waiting| {
+        let handle = app.clone();
+        let was_shown = was_shown.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = handle.get_webview_window("bar") {
+                let _ = w.set_always_on_top(!waiting);
+                let _ = w.emit("op-waiting", waiting);
+            }
+            let shown = hotkey::IS_SHOWN.load(Ordering::SeqCst);
+            if waiting {
+                was_shown.store(shown, Ordering::SeqCst);
+            } else if was_shown.swap(false, Ordering::SeqCst) && !shown {
+                hotkey::show_window(&handle);
+            }
+        });
+    })
 }
 
 fn install_app_icon() {

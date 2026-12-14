@@ -260,13 +260,28 @@ pub fn toggle_window(app: &AppHandle) {
 
 /// Show the bar and pursue keyboard focus until the compositor grants it.
 /// Idempotent: showing an already-shown window just re-runs the focus ladder.
+/// The window's height changes (58px empty, 360px open), and KWin centers
+/// it on its current size each time it's mapped, so the bar would jump
+/// around. Pin it where a 360px bar would be centered, so it always opens
+/// in the same spot and grows downward.
+fn place_window(w: &tauri::WebviewWindow) {
+    let Ok(Some(m)) = w.current_monitor().or_else(|_| w.primary_monitor()) else { return };
+    let scale = m.scale_factor();
+    let (mw, mh) = (m.size().width as f64, m.size().height as f64);
+    let x = m.position().x + ((mw - 440.0 * scale) / 2.0) as i32;
+    let y = m.position().y + ((mh - 360.0 * scale) / 2.0) as i32;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 pub fn show_window(app: &AppHandle) {
     let Some(w) = app.get_webview_window("bar") else { return };
     tracing::info!("show_window: showing");
     IS_SHOWN.store(true, Ordering::SeqCst);
     GOT_FOCUS_AFTER_SHOW.store(false, Ordering::SeqCst);
     LAST_SHOW_MS.store(now_ms(), Ordering::SeqCst);
+    place_window(&w);
     let _ = w.show();
+    place_window(&w);
     let _ = w.set_focus();
     let _ = app.emit("window-shown", ());
 

@@ -27,13 +27,40 @@ fn push_recent(recents: &Mutex<VecDeque<String>>, max: usize, id: &str) {
 #[tauri::command]
 pub async fn search(
     query: String,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> AppResult<Vec<SearchResult>> {
     let ttl = Duration::from_secs(state.config.lock().unwrap().cache_ttl_secs);
-    if state.vault.is_stale(ttl) {
+    if !state.vault.is_loaded() {
+        // Nothing cached yet: the user has to wait for op either way.
         state.vault.refresh(&*state.runner).await?;
+    } else if state.vault.is_stale(ttl) {
+        // Answer from the cache now and refresh behind it; the frontend
+        // re-runs the search when "vault-refreshed" arrives.
+        spawn_background_refresh(&state, app);
     }
     Ok(state.vault.search(&query, 50))
+}
+
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn spawn_background_refresh(state: &AppState, app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+    if REFRESHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let runner = state.runner.clone();
+    let vault = state.vault.clone();
+    tauri::async_runtime::spawn(async move {
+        match vault.refresh(&*runner).await {
+            Ok(()) => {
+                let _ = app.emit("vault-refreshed", ());
+            }
+            Err(e) => tracing::warn!("background vault refresh failed: {e}"),
+        }
+        REFRESHING.store(false, Ordering::SeqCst);
+    });
 }
 
 #[tauri::command]
@@ -127,9 +154,14 @@ pub async fn get_item_detail(
 
 #[tauri::command]
 pub async fn resize_window(height: u32, window: tauri::Window) -> AppResult<()> {
-    window
-        .set_size(tauri::LogicalSize::new(440u32, height))
-        .map_err(|e| AppError::Other(e.to_string()))?;
+    // The window is GTK-resizable so a resize isn't clamped to its current
+    // size; pinning min and max to the target keeps users from dragging it.
+    let size = tauri::LogicalSize::new(440u32, height);
+    let err = |e: tauri::Error| AppError::Other(e.to_string());
+    window.set_max_size(None::<tauri::LogicalSize<u32>>).map_err(err)?;
+    window.set_min_size(Some(size)).map_err(err)?;
+    window.set_max_size(Some(size)).map_err(err)?;
+    window.set_size(size).map_err(err)?;
     Ok(())
 }
 

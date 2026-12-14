@@ -2542,6 +2542,7 @@ dependencies = [
  "async-trait",
  "directories",
  "futures-util",
+ "libc",
  "nucleo",
  "serde",
  "serde_json",
