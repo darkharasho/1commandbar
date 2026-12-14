@@ -88,26 +88,28 @@ const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
   }, []);
 
   return (
-    <div className="flex items-center gap-3 px-5 py-4 border-b border-bar-border">
-      <Search size={18} className="stroke-ink-tertiary shrink-0" aria-hidden />
-      <input
-        ref={inputRef}
-        autoFocus
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder="Search 1Password…"
-        className="flex-1 bg-transparent outline-none text-[18px] tracking-tight text-ink-primary placeholder:text-ink-secondary"
-      />
-      <button
-        type="button"
-        aria-label="Settings"
-        tabIndex={0}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onOpenSettings}
-        className="shrink-0 p-1.5 rounded hover:bg-bar-elevated transition-colors"
-      >
-        <Settings size={18} className="stroke-ink-secondary" aria-hidden />
-      </button>
+    <div className="p-3">
+      <div className="flex items-center gap-2.5 h-11 pl-3 pr-1.5 rounded-lg bg-bar-surface border border-accent shadow-[0_0_0_3px_rgba(10,132,255,0.25)]">
+        <Search size={18} className="stroke-ink-secondary shrink-0" aria-hidden />
+        <input
+          ref={inputRef}
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="Search 1Password…"
+          className="flex-1 min-w-0 bg-transparent outline-none text-[16px] text-ink-primary placeholder:text-ink-secondary"
+        />
+        <button
+          type="button"
+          aria-label="Settings"
+          tabIndex={0}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onOpenSettings}
+          className="shrink-0 p-1.5 rounded-md hover:bg-bar-elevated transition-colors"
+        >
+          <Settings size={16} className="stroke-ink-secondary" aria-hidden />
+        </button>
+      </div>
     </div>
   );
 });

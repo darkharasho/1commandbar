@@ -299,11 +299,15 @@ pub fn toggle_window(app: &AppHandle) {
     }
 }
 
+/// Logical size of the bar window; keep in sync with tauri.conf.json.
+pub const BAR_WIDTH: u32 = 600;
+pub const BAR_MAX_HEIGHT: u32 = 400;
+
 /// Show the bar and pursue keyboard focus until the compositor grants it.
 /// Idempotent: showing an already-shown window just re-runs the focus ladder.
-/// The window's height changes (58px empty, 360px open), and KWin centers
+/// The window's height changes (68px empty, 400px open), and KWin centers
 /// it on its current size each time it's mapped, so the bar would jump
-/// around. Pin it where a 360px bar would be centered, so it always opens
+/// around. Pin it where a full-height bar would be centered, so it always opens
 /// in the same spot and grows downward.
 fn place_window(w: &tauri::WebviewWindow) {
     let Ok(Some(m)) = w.current_monitor().or_else(|_| w.primary_monitor()) else {
@@ -311,8 +315,8 @@ fn place_window(w: &tauri::WebviewWindow) {
     };
     let scale = m.scale_factor();
     let (mw, mh) = (m.size().width as f64, m.size().height as f64);
-    let x = m.position().x + ((mw - 440.0 * scale) / 2.0) as i32;
-    let y = m.position().y + ((mh - 360.0 * scale) / 2.0) as i32;
+    let x = m.position().x + ((mw - BAR_WIDTH as f64 * scale) / 2.0) as i32;
+    let y = m.position().y + ((mh - BAR_MAX_HEIGHT as f64 * scale) / 2.0) as i32;
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
 }
 

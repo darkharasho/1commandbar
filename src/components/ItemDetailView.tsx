@@ -1,14 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Check,
-  ChevronLeft,
-  Copy,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  ArrowUpRight,
-} from "lucide-react";
+import { ChevronLeft, ExternalLink, Eye, EyeOff } from "lucide-react";
 import { api } from "../hooks/useTauri";
+import { ItemIcon } from "./ItemRow";
 import type { ItemDetail } from "../types";
 
 export type DetailAction =
@@ -24,6 +17,7 @@ interface Props {
   itemId: string;
   initialTitle: string;
   initialVault: string;
+  initialCategory: string;
   onBack: () => void;
   onCopyField: (field: "username" | "password" | "totp" | "url") => void;
   onOpen1P: () => void;
@@ -52,6 +46,7 @@ export default function ItemDetailView({
   itemId,
   initialTitle,
   initialVault,
+  initialCategory,
   onBack,
   onCopyField,
   onOpen1P,
@@ -61,6 +56,8 @@ export default function ItemDetailView({
   const [error, setError] = useState<string | null>(null);
   const [selectedFieldIdx, setSelectedFieldIdx] = useState(0);
   const [copiedFieldKey, setCopiedFieldKey] = useState<FieldKey | null>(null);
+  // Bumped when the one-time code's 30-second period rolls over, to fetch the new code.
+  const [totpPeriod, setTotpPeriod] = useState(() => Math.floor(Date.now() / 30000));
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -76,14 +73,26 @@ export default function ItemDetailView({
     return () => {
       cancelled = true;
     };
-  }, [itemId]);
+  }, [itemId, totpPeriod]);
 
   const username = item ? findByPurpose(item, "USERNAME") : null;
   const password = item ? findByPurpose(item, "PASSWORD") : null;
   const totp = item ? findTotp(item) : null;
   const url = item ? primaryUrl(item) : null;
 
+  useEffect(() => {
+    if (!totp) return;
+    const t = window.setInterval(() => {
+      setTotpPeriod((p) => {
+        const now = Math.floor(Date.now() / 30000);
+        return now === p ? p : now;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [totp]);
+
   const title = item?.title ?? initialTitle;
+  const category = item?.category ?? initialCategory;
   const vaultName = item?.vault.name ?? initialVault;
 
   const fields = useMemo(() => {
@@ -173,130 +182,33 @@ export default function ItemDetailView({
   }, [fields, selectedFieldIdx, url]);
 
   const selectedKey = fields[selectedFieldIdx];
+  const selectField = (key: FieldKey) => {
+    setSelectedFieldIdx(fields.indexOf(key));
+    activateField(key);
+  };
 
   return (
     <div className="flex flex-col h-full bg-bar-bg">
-      <div className="flex items-center gap-2 px-5 py-3 border-b border-bar-border">
+      <div className="flex items-center gap-3 pl-2 pr-4 py-3 border-b border-bar-border">
         <button
           type="button"
           aria-label="Back"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onBack}
-          className="shrink-0 p-1.5 rounded hover:bg-bar-elevated transition-colors"
+          className="shrink-0 flex items-center gap-0.5 pl-1 pr-2 py-1 rounded-md text-[13px] font-medium text-accent hover:bg-bar-surface transition-colors"
         >
-          <ChevronLeft size={18} className="stroke-ink-secondary" aria-hidden />
+          <ChevronLeft size={16} aria-hidden />
+          Back
         </button>
-        <div className="flex flex-col min-w-0 flex-1 text-center">
-          <span className="text-[15px] font-medium text-ink-primary truncate">
+        <ItemIcon title={title} category={category} size={40} />
+        <div className="flex flex-col min-w-0 flex-1">
+          <span className="text-[17px] font-semibold text-ink-primary truncate leading-tight">
             {title}
           </span>
-          <span className="text-[12px] text-ink-secondary truncate">
+          <span className="text-[12.5px] text-ink-secondary truncate">
             {vaultName}
           </span>
         </div>
-        {/* spacer to balance the back button */}
-        <span className="w-7 shrink-0" aria-hidden />
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-5 py-4">
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        {!item && !error && (
-          <div className="flex flex-col gap-2">
-            <div className="h-14 rounded-lg bg-bar-surface animate-pulse" />
-            <div className="h-14 rounded-lg bg-bar-surface animate-pulse" />
-            <div className="h-14 rounded-lg bg-bar-surface animate-pulse" />
-          </div>
-        )}
-        {item && (
-          <div className="flex flex-col space-y-2">
-            {username && (
-              <FieldCard
-                fieldKey="username"
-                label="USERNAME"
-                value={username}
-                selected={selectedKey === "username"}
-                copied={copiedFieldKey === "username"}
-                onSelect={() => {
-                  setSelectedFieldIdx(fields.indexOf("username"));
-                  activateField("username");
-                }}
-                onCopy={() => activateField("username")}
-              />
-            )}
-            {password && (
-              <FieldCard
-                fieldKey="password"
-                label="PASSWORD"
-                value={password}
-                mono
-                concealed={!revealed}
-                selected={selectedKey === "password"}
-                copied={copiedFieldKey === "password"}
-                onSelect={() => {
-                  setSelectedFieldIdx(fields.indexOf("password"));
-                  activateField("password");
-                }}
-                onCopy={() => activateField("password")}
-                onToggleReveal={() => setRevealed((r) => !r)}
-                revealed={revealed}
-              />
-            )}
-            {totp && (
-              <FieldCard
-                fieldKey="totp"
-                label="ONE-TIME CODE"
-                value={totp}
-                mono
-                large
-                selected={selectedKey === "totp"}
-                copied={copiedFieldKey === "totp"}
-                onSelect={() => {
-                  setSelectedFieldIdx(fields.indexOf("totp"));
-                  activateField("totp");
-                }}
-                onCopy={() => activateField("totp")}
-              />
-            )}
-            {url && (
-              <FieldCard
-                fieldKey="url"
-                label="WEBSITE"
-                value={url}
-                selected={selectedKey === "url"}
-                copied={copiedFieldKey === "url"}
-                onSelect={() => {
-                  setSelectedFieldIdx(fields.indexOf("url"));
-                  activateField("url");
-                }}
-                onCopy={() => activateField("url")}
-                trailing={
-                  <button
-                    type="button"
-                    aria-label="Open URL"
-                    title="Open website"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (url) api.openUrl(url).catch(() => {});
-                    }}
-                    className="shrink-0 p-1.5 rounded text-ink-tertiary hover:text-ink-primary hover:bg-bar-elevated transition-colors"
-                  >
-                    <ExternalLink size={16} aria-hidden />
-                  </button>
-                }
-              />
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="px-5 py-3 border-t border-bar-border relative">
-        {selectedKey === "open-1p" && (
-          <span
-            aria-hidden
-            className="absolute left-0 top-3 bottom-3 w-[2px] rounded-r bg-accent/50"
-          />
-        )}
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
@@ -305,120 +217,176 @@ export default function ItemDetailView({
             onOpen1P();
           }}
           className={
-            "flex items-center justify-center gap-2 w-full h-10 rounded-lg text-sm text-ink-primary transition-colors " +
-            (selectedKey === "open-1p"
-              ? "bg-bar-elevated"
-              : "bg-bar-surface hover:bg-bar-elevated")
+            "shrink-0 text-[12.5px] font-medium text-white bg-accent rounded-md px-3 py-1.5 hover:opacity-90 transition " +
+            (selectedKey === "open-1p" ? "ring-2 ring-white/70 ring-offset-2 ring-offset-bar-bg" : "")
           }
         >
-          <ArrowUpRight size={16} className="stroke-ink-secondary" aria-hidden />
           Open in 1Password
         </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4">
+        {error && <div className="text-sm text-red-400">{error}</div>}
+        {!item && !error && (
+          <div className="rounded-[10px] bg-bar-surface overflow-hidden">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-[60px] border-b border-bar-elevated last:border-b-0 animate-pulse" />
+            ))}
+          </div>
+        )}
+        {item && (
+          <div className="rounded-[10px] bg-bar-surface overflow-hidden">
+            {username && (
+              <FieldRow
+                label="username"
+                value={username}
+                selected={selectedKey === "username"}
+                copied={copiedFieldKey === "username"}
+                onSelect={() => selectField("username")}
+              />
+            )}
+            {password && (
+              <FieldRow
+                label="password"
+                value={password}
+                mono={revealed}
+                concealed={!revealed}
+                selected={selectedKey === "password"}
+                copied={copiedFieldKey === "password"}
+                onSelect={() => selectField("password")}
+                extra={
+                  <IconButton
+                    label={revealed ? "Hide" : "Reveal"}
+                    onClick={() => setRevealed((r) => !r)}
+                  >
+                    {revealed ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+                  </IconButton>
+                }
+              />
+            )}
+            {totp && (
+              <FieldRow
+                label="one-time password"
+                value={totp.replace(/^(\d{3})(\d{3})$/, "$1 $2")}
+                otp
+                selected={selectedKey === "totp"}
+                copied={copiedFieldKey === "totp"}
+                onSelect={() => selectField("totp")}
+                extra={<TotpTimer />}
+              />
+            )}
+            {url && (
+              <FieldRow
+                label="website"
+                value={url}
+                link
+                selected={selectedKey === "url"}
+                copied={copiedFieldKey === "url"}
+                onSelect={() => selectField("url")}
+                extra={
+                  <IconButton label="Open website" onClick={() => api.openUrl(url).catch(() => {})}>
+                    <ExternalLink size={15} aria-hidden />
+                  </IconButton>
+                }
+              />
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-interface FieldCardProps {
-  fieldKey: FieldKey;
+/** Pie showing how much of the current 30-second code period is left. */
+function TotpTimer() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const left = 30 - Math.floor(now / 1000) % 30;
+  const pct = (left / 30) * 100;
+  return (
+    <span
+      aria-label={`${left} seconds left`}
+      title={`${left}s left`}
+      className="shrink-0 w-[18px] h-[18px] rounded-full mr-1"
+      style={{ background: `conic-gradient(${left <= 5 ? "#ff6b5e" : "#0a84ff"} 0 ${pct}%, #45464c 0)` }}
+    />
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className="shrink-0 p-1.5 rounded-md text-ink-secondary hover:text-ink-primary hover:bg-bar-elevated transition-colors"
+    >
+      {children}
+    </button>
+  );
+}
+
+interface FieldRowProps {
   label: string;
   value: string;
   mono?: boolean;
-  large?: boolean;
+  otp?: boolean;
+  link?: boolean;
   concealed?: boolean;
-  revealed?: boolean;
   selected?: boolean;
   copied?: boolean;
   onSelect?: () => void;
-  onCopy?: () => void;
-  onToggleReveal?: () => void;
-  trailing?: React.ReactNode;
+  extra?: React.ReactNode;
 }
 
-function FieldCard({
-  label,
-  value,
-  mono,
-  large,
-  concealed,
-  revealed,
-  selected,
-  copied,
-  onSelect,
-  onCopy,
-  onToggleReveal,
-  trailing,
-}: FieldCardProps) {
+function FieldRow({ label, value, mono, otp, link, concealed, selected, copied, onSelect, extra }: FieldRowProps) {
   const display = concealed ? "•".repeat(Math.min(value.length, 12)) : value;
-  const valueCls =
-    "truncate text-ink-primary " +
-    (large ? "text-[20px] " : "text-[15px] ") +
-    (mono ? "font-mono" : "");
   return (
     <div
       className={
-        "relative flex items-center gap-3 px-4 py-3 rounded-lg cursor-default transition-colors " +
-        (selected ? "bg-bar-elevated" : "bg-bar-surface hover:bg-bar-elevated")
+        "flex items-center gap-2 pl-4 pr-3 py-2.5 border-b border-bar-elevated last:border-b-0 cursor-default transition-colors " +
+        (selected ? "bg-accent/15 shadow-[inset_3px_0_0_#0a84ff]" : "hover:bg-bar-elevated/50")
       }
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => onSelect?.()}
     >
-      {selected && (
-        <span
-          aria-hidden
-          className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r bg-accent/50"
-        />
-      )}
       <div className="flex flex-col min-w-0 flex-1">
+        <span className="text-[12px] font-medium text-accent">{label}</span>
         <span
           className={
-            "text-[11px] uppercase tracking-wide " +
-            (copied ? "text-ink-primary" : "text-ink-tertiary")
+            "truncate text-[14px] " +
+            (link ? "text-accent " : "text-ink-primary ") +
+            (mono ? "font-mono " : "") +
+            (otp ? "font-medium tracking-wider tabular-nums " : "")
           }
         >
-          {copied ? "COPIED" : label}
+          {display || " "}
         </span>
-        <span className={valueCls}>{display || " "}</span>
       </div>
-      {onToggleReveal && (
-        <button
-          type="button"
-          aria-label={revealed ? "Hide" : "Reveal"}
-          title={revealed ? "Hide" : "Reveal"}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleReveal();
-          }}
-          className="shrink-0 p-1.5 rounded text-ink-tertiary hover:text-ink-primary hover:bg-bar-elevated transition-colors"
-        >
-          {revealed ? (
-            <EyeOff size={16} aria-hidden />
-          ) : (
-            <Eye size={16} aria-hidden />
-          )}
-        </button>
-      )}
-      {onCopy && (
-        <button
-          type="button"
-          aria-label={`Copy ${label}`}
-          title="Copy to clipboard"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onCopy();
-          }}
-          className="shrink-0 p-1.5 rounded text-ink-tertiary hover:text-ink-primary hover:bg-bar-elevated transition-colors"
-        >
-          {copied ? (
-            <Check size={16} className="stroke-green-400" aria-hidden />
-          ) : (
-            <Copy size={16} aria-hidden />
-          )}
-        </button>
-      )}
-      {trailing}
+      {extra}
+      <button
+        type="button"
+        aria-label={`Copy ${label}`}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect?.();
+        }}
+        className={
+          "shrink-0 text-[12px] px-2 py-1 rounded-md transition-colors " +
+          (copied ? "text-green-400" : "text-ink-secondary hover:text-ink-primary hover:bg-bar-elevated")
+        }
+      >
+        {copied ? "Copied" : selected ? "↵ Copy" : "Copy"}
+      </button>
     </div>
   );
 }

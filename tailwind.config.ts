@@ -6,18 +6,18 @@ export default {
     extend: {
       colors: {
         bar: {
-          bg: "#1e1e1e",
-          surface: "#252525",
-          elevated: "#2e2e2e",
-          border: "#3a3a3a",
+          bg: "#1f2023",
+          surface: "#2a2b2f",
+          elevated: "#35363b",
+          border: "#34363b",
         },
         ink: {
-          primary: "#f3f3f3",
-          secondary: "#9a9a9a",
-          tertiary: "#6a6a6a",
-          muted: "#4a4a4a",
+          primary: "#f2f2f3",
+          secondary: "#8e8f95",
+          tertiary: "#6e6f75",
+          muted: "#4a4b50",
         },
-        accent: "#5e9eff",
+        accent: "#0a84ff",
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "sans-serif"],

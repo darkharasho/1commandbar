@@ -155,7 +155,7 @@ pub async fn get_item_detail(
 pub async fn resize_window(height: u32, window: tauri::Window) -> AppResult<()> {
     // The window is GTK-resizable so a resize isn't clamped to its current
     // size; pinning min and max to the target keeps users from dragging it.
-    let size = tauri::LogicalSize::new(440u32, height);
+    let size = tauri::LogicalSize::new(crate::hotkey::BAR_WIDTH, height);
     let err = |e: tauri::Error| AppError::Other(e.to_string());
     window
         .set_max_size(None::<tauri::LogicalSize<u32>>)
