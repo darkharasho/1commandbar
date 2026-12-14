@@ -44,11 +44,10 @@ fn now_ms() -> u64 {
 /// - received Focused(true) within 200 ms: rapid true→false flicker (e.g. auth dialog).
 pub fn is_stale_focus_loss() -> bool {
     let now = now_ms();
-    let pre_focus_stale =
-        now.saturating_sub(LAST_SHOW_MS.load(Ordering::SeqCst)) < FOCUS_LADDER_TOTAL_MS
+    let pre_focus_stale = now.saturating_sub(LAST_SHOW_MS.load(Ordering::SeqCst))
+        < FOCUS_LADDER_TOTAL_MS
         && !GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst);
-    let focus_flicker =
-        now.saturating_sub(LAST_FOCUS_TRUE_MS.load(Ordering::SeqCst)) < 200;
+    let focus_flicker = now.saturating_sub(LAST_FOCUS_TRUE_MS.load(Ordering::SeqCst)) < 200;
     pre_focus_stale || focus_flicker
 }
 
@@ -68,47 +67,60 @@ fn request_x11_focus() {
 
     let (conn, screen_num) = match RustConnection::connect(None) {
         Ok(c) => c,
-        Err(e) => { tracing::warn!("toggle_window: x11rb connect failed: {e}"); return; }
+        Err(e) => {
+            tracing::warn!("toggle_window: x11rb connect failed: {e}");
+            return;
+        }
     };
     let screen = &conn.setup().roots[screen_num];
     let root = screen.root;
 
     macro_rules! atom {
         ($name:expr) => {{
-            let Ok(c) = conn.intern_atom(false, $name) else { return };
+            let Ok(c) = conn.intern_atom(false, $name) else {
+                return;
+            };
             let Ok(r) = c.reply() else { return };
             r.atom
         }};
     }
 
     let active_atom = atom!(b"_NET_ACTIVE_WINDOW");
-    let list_atom   = atom!(b"_NET_CLIENT_LIST");
-    let class_atom  = atom!(b"WM_CLASS");
+    let list_atom = atom!(b"_NET_CLIENT_LIST");
+    let class_atom = atom!(b"WM_CLASS");
 
     let Ok(prop_cookie) = conn.get_property(false, root, list_atom, AtomEnum::WINDOW, 0, 4096)
-        else { tracing::warn!("toggle_window: x11rb get _NET_CLIENT_LIST failed"); return };
-    let Ok(prop) = prop_cookie.reply()
-        else { return };
+    else {
+        tracing::warn!("toggle_window: x11rb get _NET_CLIENT_LIST failed");
+        return;
+    };
+    let Ok(prop) = prop_cookie.reply() else {
+        return;
+    };
 
     let windows: Vec<u32> = prop.value32().into_iter().flatten().collect();
-    tracing::info!("toggle_window: x11rb scanning {} windows for WM_CLASS", windows.len());
+    tracing::info!(
+        "toggle_window: x11rb scanning {} windows for WM_CLASS",
+        windows.len()
+    );
 
     for win_id in windows {
-        let Ok(cc) = conn.get_property(false, win_id, class_atom, AtomEnum::STRING, 0, 256)
-            else { continue };
+        let Ok(cc) = conn.get_property(false, win_id, class_atom, AtomEnum::STRING, 0, 256) else {
+            continue;
+        };
         let Ok(class_prop) = cc.reply() else { continue };
         let class_str = String::from_utf8_lossy(&class_prop.value).to_ascii_lowercase();
         tracing::info!("toggle_window: x11rb window {win_id:#x} WM_CLASS={class_str:?}");
         if class_str.contains("commandbar") {
-            tracing::info!("toggle_window: x11rb sending _NET_ACTIVE_WINDOW source=2 to {win_id:#x}");
-            let event = ClientMessageEvent::new(
-                32, win_id, active_atom,
-                [2u32, 0, 0, 0, 0],
+            tracing::info!(
+                "toggle_window: x11rb sending _NET_ACTIVE_WINDOW source=2 to {win_id:#x}"
             );
+            let event = ClientMessageEvent::new(32, win_id, active_atom, [2u32, 0, 0, 0, 0]);
             let _ = conn.send_event(
-                false, root,
+                false,
+                root,
                 EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-                &event,
+                event,
             );
             let _ = conn.flush();
             return;
@@ -131,14 +143,20 @@ fn spawn_x11_hotkey_thread(app: AppHandle, hotkey: String) {
 
         let (conn, screen_num) = match RustConnection::connect(None) {
             Ok(c) => c,
-            Err(e) => { tracing::error!("x11 hotkey: connect failed: {e}"); return; }
+            Err(e) => {
+                tracing::error!("x11 hotkey: connect failed: {e}");
+                return;
+            }
         };
         let screen = &conn.setup().roots[screen_num];
         let root = screen.root;
 
         let (base_modmask, keycode) = match parse_x11_hotkey(&conn, &hotkey) {
             Some(k) => k,
-            None => { tracing::error!("x11 hotkey: failed to parse '{hotkey}'"); return; }
+            None => {
+                tracing::error!("x11 hotkey: failed to parse '{hotkey}'");
+                return;
+            }
         };
 
         // Grab with all combinations of common lock modifiers so the hotkey
@@ -172,7 +190,10 @@ fn spawn_x11_hotkey_thread(app: AppHandle, hotkey: String) {
                     toggle_window(&app);
                 }
                 Ok(_) => {} // KeyRelease: ignore
-                Err(e) => { tracing::error!("x11 hotkey: event error: {e}"); break; }
+                Err(e) => {
+                    tracing::error!("x11 hotkey: event error: {e}");
+                    break;
+                }
             }
         }
     });
@@ -193,40 +214,57 @@ fn parse_x11_hotkey(
     let mut modmask = ModMask::from(0u16);
     for m in &parts[..parts.len() - 1] {
         match m.to_lowercase().as_str() {
-            "shift"           => modmask |= ModMask::SHIFT,
+            "shift" => modmask |= ModMask::SHIFT,
             "ctrl" | "control" => modmask |= ModMask::CONTROL,
-            "alt"             => modmask |= ModMask::M1,
-            "super"           => modmask |= ModMask::M4,
+            "alt" => modmask |= ModMask::M1,
+            "super" => modmask |= ModMask::M4,
             other => tracing::warn!("x11 hotkey: unknown modifier '{other}'"),
         }
     }
 
     let keysym: u32 = match key_name.to_lowercase().as_str() {
-        "space"              => 0x0020,
-        "return" | "enter"  => 0xff0d,
-        "escape" | "esc"    => 0xff1b,
-        "tab"               => 0xff09,
-        "backspace"         => 0xff08,
-        "f1"  => 0xffbe, "f2"  => 0xffbf, "f3"  => 0xffc0, "f4"  => 0xffc1,
-        "f5"  => 0xffc2, "f6"  => 0xffc3, "f7"  => 0xffc4, "f8"  => 0xffc5,
-        "f9"  => 0xffc6, "f10" => 0xffc7, "f11" => 0xffc8, "f12" => 0xffc9,
-        s if s.len() == 1   => s.chars().next()? as u32,
-        other => { tracing::error!("x11 hotkey: unknown key '{other}'"); return None; }
+        "space" => 0x0020,
+        "return" | "enter" => 0xff0d,
+        "escape" | "esc" => 0xff1b,
+        "tab" => 0xff09,
+        "backspace" => 0xff08,
+        "f1" => 0xffbe,
+        "f2" => 0xffbf,
+        "f3" => 0xffc0,
+        "f4" => 0xffc1,
+        "f5" => 0xffc2,
+        "f6" => 0xffc3,
+        "f7" => 0xffc4,
+        "f8" => 0xffc5,
+        "f9" => 0xffc6,
+        "f10" => 0xffc7,
+        "f11" => 0xffc8,
+        "f12" => 0xffc9,
+        s if s.len() == 1 => s.chars().next()? as u32,
+        other => {
+            tracing::error!("x11 hotkey: unknown key '{other}'");
+            return None;
+        }
     };
 
     // Scan keyboard mapping to find the keycode for this keysym.
     let setup = conn.setup();
     let min_kc = setup.min_keycode;
     let count = setup.max_keycode - min_kc + 1;
-    let mapping = XprotoExt::get_keyboard_mapping(conn, min_kc, count).ok()?.reply().ok()?;
+    let mapping = XprotoExt::get_keyboard_mapping(conn, min_kc, count)
+        .ok()?
+        .reply()
+        .ok()?;
     let kspk = mapping.keysyms_per_keycode as usize;
 
-    let keycode = mapping.keysyms
-        .chunks(kspk)
-        .enumerate()
-        .find_map(|(i, chunk): (usize, &[u32])| {
-            chunk.iter().any(|&ks| ks == keysym).then_some(min_kc + i as u8)
-        })?;
+    let keycode =
+        mapping
+            .keysyms
+            .chunks(kspk)
+            .enumerate()
+            .find_map(|(i, chunk): (usize, &[u32])| {
+                chunk.contains(&keysym).then_some(min_kc + i as u8)
+            })?;
 
     tracing::info!(
         "x11 hotkey: '{hotkey}' → keycode={keycode}, modmask={:#06x}",
@@ -246,7 +284,10 @@ pub fn register(app: &AppHandle, accelerator: &str) -> Result<(), String> {
 }
 
 pub fn toggle_window(app: &AppHandle) {
-    tracing::info!("toggle_window called IS_SHOWN={}", IS_SHOWN.load(Ordering::SeqCst));
+    tracing::info!(
+        "toggle_window called IS_SHOWN={}",
+        IS_SHOWN.load(Ordering::SeqCst)
+    );
     if IS_SHOWN.load(Ordering::SeqCst) {
         if let Some(w) = app.get_webview_window("bar") {
             tracing::info!("toggle_window: hiding");
@@ -265,7 +306,9 @@ pub fn toggle_window(app: &AppHandle) {
 /// around. Pin it where a 360px bar would be centered, so it always opens
 /// in the same spot and grows downward.
 fn place_window(w: &tauri::WebviewWindow) {
-    let Ok(Some(m)) = w.current_monitor().or_else(|_| w.primary_monitor()) else { return };
+    let Ok(Some(m)) = w.current_monitor().or_else(|_| w.primary_monitor()) else {
+        return;
+    };
     let scale = m.scale_factor();
     let (mw, mh) = (m.size().width as f64, m.size().height as f64);
     let x = m.position().x + ((mw - 440.0 * scale) / 2.0) as i32;
@@ -274,7 +317,9 @@ fn place_window(w: &tauri::WebviewWindow) {
 }
 
 pub fn show_window(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("bar") else { return };
+    let Some(w) = app.get_webview_window("bar") else {
+        return;
+    };
     tracing::info!("show_window: showing");
     IS_SHOWN.store(true, Ordering::SeqCst);
     GOT_FOCUS_AFTER_SHOW.store(false, Ordering::SeqCst);
@@ -291,8 +336,12 @@ pub fn show_window(app: &AppHandle) {
             tokio::time::sleep(tokio::time::Duration::from_millis(*delay)).await;
             // Abandon the ladder if the window was hidden again, or if a real
             // Focused(true) already arrived.
-            if !IS_SHOWN.load(Ordering::SeqCst) { return; }
-            if GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) { return; }
+            if !IS_SHOWN.load(Ordering::SeqCst) {
+                return;
+            }
+            if GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) {
+                return;
+            }
 
             let _ = w2.set_focus();
 
@@ -311,7 +360,9 @@ pub fn show_window(app: &AppHandle) {
         // frontend anyway so it can render as focused; the type-to-focus
         // handler recovers the keystrokes if the caret really is elsewhere.
         if IS_SHOWN.load(Ordering::SeqCst) && !GOT_FOCUS_AFTER_SHOW.load(Ordering::SeqCst) {
-            tracing::info!("show_window: Focused(true) never received, emitting window-focused as fallback");
+            tracing::info!(
+                "show_window: Focused(true) never received, emitting window-focused as fallback"
+            );
             GOT_FOCUS_AFTER_SHOW.store(true, Ordering::SeqCst);
             LAST_FOCUS_TRUE_MS.store(now_ms(), Ordering::SeqCst);
             let _ = w2.emit("window-focused", ());

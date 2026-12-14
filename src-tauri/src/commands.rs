@@ -135,7 +135,6 @@ pub async fn hide_window(window: tauri::Window) -> AppResult<()> {
     Ok(())
 }
 
-
 /// Show the bar and chase keyboard focus. Used by the frontend to bring the
 /// window back after it hid itself for the 1Password approval dialog.
 #[tauri::command]
@@ -158,7 +157,9 @@ pub async fn resize_window(height: u32, window: tauri::Window) -> AppResult<()> 
     // size; pinning min and max to the target keeps users from dragging it.
     let size = tauri::LogicalSize::new(440u32, height);
     let err = |e: tauri::Error| AppError::Other(e.to_string());
-    window.set_max_size(None::<tauri::LogicalSize<u32>>).map_err(err)?;
+    window
+        .set_max_size(None::<tauri::LogicalSize<u32>>)
+        .map_err(err)?;
     window.set_min_size(Some(size)).map_err(err)?;
     window.set_max_size(Some(size)).map_err(err)?;
     window.set_size(size).map_err(err)?;
@@ -223,11 +224,19 @@ pub async fn set_clipboard_timeout(secs: u64, state: tauri::State<'_, AppState>)
 #[tauri::command]
 pub async fn restart_clean() {
     const SESSION_VARS: &[&str] = &[
-        "HOME", "USER", "LOGNAME",
-        "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "XDG_RUNTIME_DIR",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
         "DBUS_SESSION_BUS_ADDRESS",
-        "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
-        "PATH", "LANG", "LC_ALL",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "PATH",
+        "LANG",
+        "LC_ALL",
     ];
 
     let exe = std::env::var("APPIMAGE")

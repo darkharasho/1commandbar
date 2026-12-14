@@ -92,8 +92,15 @@ fn op_env() -> Vec<(String, String)> {
         ("TERM".to_string(), "dumb".to_string()),
     ];
     for var in [
-        "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "USER", "LOGNAME", "LANG", "LC_ALL",
-        "DISPLAY", "WAYLAND_DISPLAY", "OP_SERVICE_ACCOUNT_TOKEN",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "OP_SERVICE_ACCOUNT_TOKEN",
     ] {
         if let Ok(val) = std::env::var(var) {
             env.push((var.to_string(), val));
@@ -169,7 +176,12 @@ impl OpShell {
                 }
             })?;
 
-        let mut shell = Self { child, master, lines, dir: scratch_dir()? };
+        let mut shell = Self {
+            child,
+            master,
+            lines,
+            dir: scratch_dir()?,
+        };
         // Job control off so `op` stays in the shell's process group (Drop
         // kills the group); private files for op's output.
         shell.master.write_all(b"set +m; umask 077\n")?;
@@ -194,7 +206,10 @@ impl OpRunner for SystemOpRunner {
     async fn run(&self, args: &[&str]) -> AppResult<String> {
         // One op call at a time: every caller queues on this lock.
         let mut guard = self.shell.lock().await;
-        if guard.as_mut().map_or(false, |s| s.child.try_wait().ok().flatten().is_some()) {
+        if guard
+            .as_mut()
+            .is_some_and(|s| s.child.try_wait().ok().flatten().is_some())
+        {
             *guard = None;
         }
         if guard.is_none() {
@@ -254,7 +269,9 @@ impl OpRunner for SystemOpRunner {
             }
             Err(_) => {
                 *guard = None; // kills the stuck op with the shell
-                return Err(AppError::OpFailed("Timed out waiting for 1Password approval".into()));
+                return Err(AppError::OpFailed(
+                    "Timed out waiting for 1Password approval".into(),
+                ));
             }
         };
 
@@ -285,8 +302,14 @@ mod tests {
     #[test]
     fn parses_marker_with_prompt_prefix() {
         assert_eq!(parse_marker("$ __1CB_DONE_3_0", "__1CB_DONE_3_"), Some(0));
-        assert_eq!(parse_marker("__1CB_DONE_3_127\r", "__1CB_DONE_3_"), Some(127));
-        assert_eq!(parse_marker("echo \"__1CB_DONE_3_$?\"", "__1CB_DONE_3_"), None);
+        assert_eq!(
+            parse_marker("__1CB_DONE_3_127\r", "__1CB_DONE_3_"),
+            Some(127)
+        );
+        assert_eq!(
+            parse_marker("echo \"__1CB_DONE_3_$?\"", "__1CB_DONE_3_"),
+            None
+        );
         assert_eq!(parse_marker("__1CB_DONE_31_0", "__1CB_DONE_3_"), None);
     }
 }

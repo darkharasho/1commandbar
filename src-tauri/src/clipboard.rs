@@ -29,7 +29,10 @@ impl ClipboardBackend for SystemClipboard {
         std::thread::spawn(move || {
             let mut cb = match arboard::Clipboard::new() {
                 Ok(c) => c,
-                Err(e) => { tracing::error!("clipboard: new failed: {e}"); return; }
+                Err(e) => {
+                    tracing::error!("clipboard: new failed: {e}");
+                    return;
+                }
             };
             if let Err(e) = cb.set().wait().text(value) {
                 tracing::error!("clipboard: set().wait().text failed: {e}");
