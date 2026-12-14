@@ -17,14 +17,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "20", cache: "npm" }
 
-      - name: Cache apt packages
-        uses: awalsh128/cache-apt-pkgs-action@latest
-        with:
-          packages: >
-            libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev
-            libayatana-appindicator3-dev librsvg2-dev
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
             libsoup-3.0-dev libjavascriptcoregtk-4.1-dev file
-          version: 1.0
 
       - uses: Swatinem/rust-cache@v2
         with:
