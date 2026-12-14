@@ -58,7 +58,7 @@ export default function ItemRow({ item, selected }: Props) {
           width={18}
           height={18}
           className="shrink-0 fill-ink-secondary"
-          dangerouslySetInnerHTML={{ __html: siSvg.replace(/^<svg[^>]*>|<\/svg>$/g, "") }}
+          dangerouslySetInnerHTML={{ __html: siSvg.replace(/^<svg[^>]*>|<\/svg>$|<title>.*?<\/title>/g, "") }}
         />
       ) : (
         <FallbackIcon size={18} className="stroke-ink-secondary shrink-0" aria-hidden />
